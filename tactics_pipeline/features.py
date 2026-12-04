@@ -42,34 +42,36 @@ def add_event_features(df, cfg):
 
 def build_possessions(df, cfg):
     z, models = cfg["zones"], cfg["models"]
-    own = df[df["team"] == df["possession_team"]]  # only the attacking team's actions define the possession
+    keys = ["match_id", "possession"]
 
-    first = own.dropna(subset=["x"]).groupby(["match_id", "possession"]).first()
-    reached = own[(own["x"] > z["final_third_x"]) | (own["end_x"] > z["final_third_x"])]
-    reach_time = reached.groupby(["match_id", "possession"])["elapsed"].min()
+    # only the attacking team's actions define the possession
+    own = df[(df["team"] == df["possession_team"]) & df["x"].notna()].copy()
+    own["is_shot"] = own["type"] == "Shot"
+    own["is_goal"] = own["shot_outcome"] == "Goal"
+    in_final_third = (own["x"] > z["final_third_x"]) | (own["end_x"] > z["final_third_x"])
+    own["final_third_time"] = own["elapsed"].where(in_final_third)
 
-    poss = pd.DataFrame({
-        "team": first["possession_team"],
-        "play_pattern": first["play_pattern"],
-        "start_x": first["x"],
-        "start_time": first["elapsed"],
-        "passes": own.groupby(["match_id", "possession"])["pass_complete"].sum(),
-        "xg": own.groupby(["match_id", "possession"])["shot_statsbomb_xg"].sum(),
-        "shot": own.groupby(["match_id", "possession"])["type"].apply(lambda t: (t == "Shot").any()),
-        "goal": own.groupby(["match_id", "possession"])["shot_outcome"].apply(lambda o: (o == "Goal").any()),
-        "reach_final_third_time": reach_time,
-    }).dropna(subset=["team"])
+    poss = own.groupby(keys).agg(
+        team=("possession_team", "first"),
+        play_pattern=("play_pattern", "first"),
+        start_x=("x", "first"),
+        start_time=("elapsed", "first"),
+        passes=("pass_complete", "sum"),
+        xg=("shot_statsbomb_xg", "sum"),
+        shot=("is_shot", "max"),
+        goal=("is_goal", "max"),
+        reach_final_third_time=("final_third_time", "min"),
+    )
     poss["reached_final_third"] = poss["reach_final_third_time"].notna()
     poss["seconds_to_final_third"] = poss["reach_final_third_time"] - poss["start_time"]
 
-    # passes completed before the ball first got into the final third
-    before = own.join(reach_time.rename("rt"), on=["match_id", "possession"])
-    before = before[before["pass_complete"] & (before["elapsed"] <= before["rt"])]
-    poss["passes_to_final_third"] = before.groupby(["match_id", "possession"]).size()
-    poss["passes_to_final_third"] = poss["passes_to_final_third"].fillna(0).astype(int)
+    # completed passes up to the moment the ball first got into the final third
+    own = own.join(poss["reach_final_third_time"], on=keys)
+    own["pass_before_final_third"] = own["pass_complete"] & (own["elapsed"] <= own["reach_final_third_time"])
+    poss["passes_to_final_third"] = own.groupby(keys)["pass_before_final_third"].sum()
 
-    # who started the possession on the ball: first passer
-    first_pass = own[own["type"] == "Pass"].groupby(["match_id", "possession"])[["player", "player_id", "position"]].first()
+    # the player who made the first pass "started" the possession
+    first_pass = own[own["type"] == "Pass"].groupby(keys)[["player", "player_id", "position"]].first()
     poss = poss.join(first_pass.add_prefix("starter_"))
 
     if models["build_up"]["enabled"]:

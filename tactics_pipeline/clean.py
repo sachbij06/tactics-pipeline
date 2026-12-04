@@ -32,14 +32,15 @@ def match_clock(ev):
     # StatsBomb's minute restarts at 45 in the 2nd half, but 1st-half stoppage also runs past 45,
     # so minute*60+second is not monotonic (a 47' 1st-half sub sorts after a 45' 2nd-half one).
     # Real clock = seconds into the period + actual length of every earlier period.
-    raw = ev["minute"] * 60 + ev["second"]
-    bounds = raw.groupby([ev["match_id"], ev["period"]]).agg(["min", "max"])
-    lengths = (bounds["max"] - bounds["min"]).rename("length").reset_index()
-    lengths["offset"] = lengths.groupby("match_id")["length"].cumsum() - lengths["length"]
-    keyed = pd.MultiIndex.from_arrays([ev["match_id"], ev["period"]])
-    start = bounds["min"].reindex(keyed).to_numpy()
-    offset = lengths.set_index(["match_id", "period"])["offset"].reindex(keyed).to_numpy()
-    return raw - start + offset
+    t = ev[["match_id", "period"]].copy()
+    t["raw"] = ev["minute"] * 60 + ev["second"]
+
+    periods = t.groupby(["match_id", "period"])["raw"].agg(start="min", end="max").reset_index()
+    periods["length"] = periods["end"] - periods["start"]
+    periods["offset"] = periods.groupby("match_id")["length"].cumsum() - periods["length"]
+
+    t = t.merge(periods, on=["match_id", "period"], how="left")  # left merge keeps row order
+    return (t["raw"] - t["start"] + t["offset"]).to_numpy()
 
 
 def clean_events(events, cfg):
