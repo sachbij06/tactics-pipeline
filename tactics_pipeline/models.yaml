@@ -1,0 +1,37 @@
+# Tactical model config. A coach edits this file (or passes their own) to change
+# what counts as build-up, wide play or a direct attack. All coordinates are
+# StatsBomb's 120 x 80 pitch, attacking left to right for the team on the ball.
+
+zones:
+  final_third_x: 80          # x beyond this = attacking third
+  own_half_x: 60
+  wide_channel_y: 18         # y < 18 or y > 62 = wide channel
+  box_x: 102                 # penalty area: x > 102 and 18 < y < 62
+  box_y_min: 18
+  box_y_max: 62
+
+progressive:
+  min_closer_pct: 0.25       # pass/carry ends >= 25% closer to goal centre...
+  min_x_gain: 10             # ...and gains at least 10 units upfield
+
+models:
+  build_up:
+    enabled: true
+    start_max_x: 40          # possession must start in own defensive third
+    min_passes: 5            # patient: at least this many completed passes
+    starter_positions: [Goalkeeper, Center Back, Left Center Back, Right Center Back]
+
+  wide:
+    enabled: true
+    count_carries: true      # carries into the wide channel count as wide entries
+
+  direct:
+    enabled: true
+    start_max_x: 60          # possession starts in own half
+    max_passes: 3
+    max_seconds: 15          # reaches the final third this quickly
+
+# Optional fix-ups for messy team names across feeds (left: raw, right: canonical)
+team_aliases:
+  "Penn State Nittany Lions": "Penn State"
+  "Penn State Women's": "Penn State"
