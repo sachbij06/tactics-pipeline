@@ -21,15 +21,35 @@ def split_xy(series):
     return pd.DataFrame(xy.tolist(), index=series.index, dtype="float")
 
 
+def clean_team(names, cfg):
+    names = names.str.strip()
+    for suffix in cfg.get("team_suffixes", []):
+        names = names.str.removesuffix(suffix)
+    return names.replace(cfg.get("team_aliases", {}))
+
+
+def match_clock(ev):
+    # StatsBomb's minute restarts at 45 in the 2nd half, but 1st-half stoppage also runs past 45,
+    # so minute*60+second is not monotonic (a 47' 1st-half sub sorts after a 45' 2nd-half one).
+    # Real clock = seconds into the period + actual length of every earlier period.
+    raw = ev["minute"] * 60 + ev["second"]
+    bounds = raw.groupby([ev["match_id"], ev["period"]]).agg(["min", "max"])
+    lengths = (bounds["max"] - bounds["min"]).rename("length").reset_index()
+    lengths["offset"] = lengths.groupby("match_id")["length"].cumsum() - lengths["length"]
+    keyed = pd.MultiIndex.from_arrays([ev["match_id"], ev["period"]])
+    start = bounds["min"].reindex(keyed).to_numpy()
+    offset = lengths.set_index(["match_id", "period"])["offset"].reindex(keyed).to_numpy()
+    return raw - start + offset
+
+
 def clean_events(events, cfg):
     df = events.copy()
     for col in EXPECTED:
         if col not in df:
             df[col] = None
 
-    aliases = cfg.get("team_aliases", {})
     for col in ["team", "possession_team"]:
-        df[col] = df[col].str.strip().replace(aliases)
+        df[col] = clean_team(df[col], cfg)
     df["player"] = df["player"].str.strip()
 
     df[["x", "y"]] = split_xy(df["location"])
@@ -37,8 +57,7 @@ def clean_events(events, cfg):
     end = df["pass_end_location"].where(df["type"] == "Pass", df["carry_end_location"])
     df[["end_x", "end_y"]] = split_xy(end)
 
-    # StatsBomb minutes run on across halves (2nd half starts at 45), so this is already match-clock seconds
-    df["elapsed"] = df["minute"] * 60 + df["second"]
+    df["elapsed"] = match_clock(df)
 
     for col in ["pass_cross", "pass_switch", "pass_through_ball", "under_pressure"]:
         df[col] = df[col].fillna(False).astype(bool)
@@ -57,11 +76,11 @@ def clean_events(events, cfg):
 def minutes_played(events, cfg):
     # Build on/off stints per player. NCAA allows re-entry, so a player can have several stints;
     # pairing the sorted on/off markers handles that where a single start/end per player would not.
-    ev = events.copy()
+    ev = events[events["period"] <= 4].copy()  # period 5 = penalty shootout, not playing time
     for col in ["foul_committed_card", "bad_behaviour_card", "substitution_replacement_id", "substitution_replacement"]:
         if col not in ev:
             ev[col] = None
-    ev["elapsed"] = ev["minute"] * 60 + ev["second"]
+    ev["elapsed"] = match_clock(ev)
     match_end = ev.groupby("match_id")["elapsed"].max()
 
     marks = []
@@ -92,5 +111,5 @@ def minutes_played(events, cfg):
         rows.append((match_id, g["team"].iloc[0], player_id, g["player"].iloc[0], seconds / 60))
 
     out = pd.DataFrame(rows, columns=["match_id", "team", "player_id", "player", "minutes"])
-    out["team"] = out["team"].str.strip().replace(cfg.get("team_aliases", {}))
+    out["team"] = clean_team(out["team"], cfg)
     return out

@@ -2,7 +2,7 @@
 
 StatsBomb event data → cleaned events → tactical features → coach-ready team and player tables.
 
-Built as an honors option for MIS 437 (Penn State). Runs on free [StatsBomb open data](https://github.com/statsbomb/open-data) out of the box; set `SB_USER` and `SB_PASS` to run it on a licensed StatsBomb feed.
+Built as an honors option for MIS 437 (Penn State). Runs on free [StatsBomb open data](https://github.com/statsbomb/open-data) out of the box. Set `SB_USER` and `SB_PASS` to run it on a licensed StatsBomb feed instead. While they're set, only that licence's competitions are reachable, so unset them to go back to open data.
 
 ## Install
 

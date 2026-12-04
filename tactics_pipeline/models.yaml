@@ -31,7 +31,10 @@ models:
     max_passes: 3
     max_seconds: 15          # reaches the final third this quickly
 
-# Optional fix-ups for messy team names across feeds (left: raw, right: canonical)
+# Messy team names across feeds. Suffixes are stripped first (NCAA feeds tag some
+# women's teams " W" and not others), then aliases map raw -> canonical.
+team_suffixes: [" W"]
 team_aliases:
   "Penn State Nittany Lions": "Penn State"
   "Penn State Women's": "Penn State"
+  "Penn State Nittany Lions W": "Penn State"
