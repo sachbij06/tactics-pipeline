@@ -1,5 +1,6 @@
 # Coach game model, written by tactics_pipeline.questionnaire. Edit by hand or re-run the questionnaire.
-identity: direct
+identity: counter-attacking
+out_of_possession: high press
 areas:
 - wide
 - box
@@ -10,8 +11,13 @@ finishing:
 - crosses
 - set_pieces
 - build_up_combination
-build_up_starters:
-- Goalkeeper
-- Center Backs
-min_passes: 4
-transition_seconds: 20
+no_loss_zones:
+- defensive_third
+max_turnover_pct: 15
+regain_zone: middle
+secs_regain_to_middle: 3
+transition_seconds: 10
+counter_max_passes: 3
+counterpress_seconds: 5
+counterpress_target_pct: 18
+ppda_target: 12

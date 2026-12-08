@@ -9,6 +9,7 @@ import pandas as pd
 # Columns later layers rely on; some matches simply don't carry them (no crosses -> no pass_cross)
 EXPECTED = [
     "pass_cross", "pass_switch", "pass_through_ball", "pass_outcome", "pass_type", "pass_recipient",
+    "pass_recipient_id", "pass_length", "dribble_outcome",
     "shot_statsbomb_xg", "shot_outcome", "shot_key_pass_id", "duel_type", "duel_outcome", "under_pressure",
     "substitution_replacement", "substitution_replacement_id", "foul_committed_card", "bad_behaviour_card",
     "carry_end_location", "pass_end_location", "position", "tactics",
@@ -69,7 +70,8 @@ def clean_events(events, cfg):
     df = df.sort_values(["match_id", "index"]).reset_index(drop=True)
     keep = ["id", "match_id", "index", "period", "minute", "second", "elapsed", "possession", "possession_team",
             "play_pattern", "team", "player", "player_id", "position", "type", "x", "y", "end_x", "end_y",
-            "pass_complete", "pass_cross", "pass_switch", "pass_through_ball", "pass_type", "pass_recipient",
+            "pass_complete", "pass_outcome", "pass_length", "pass_cross", "pass_switch", "pass_through_ball",
+            "pass_type", "pass_recipient", "pass_recipient_id", "dribble_outcome",
             "duel_type", "duel_outcome", "shot_statsbomb_xg", "shot_outcome", "shot_key_pass_id", "under_pressure"]
     return df[keep]
 

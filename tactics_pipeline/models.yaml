@@ -24,6 +24,22 @@ direct:
   max_passes: 3
   max_seconds: 15            # reaches the final third this quickly
 
+retention_zones:               # areas a coach can name as "never lose the ball here"
+  defensive_third: {x_max: 40}
+  middle_third: {x_min: 40, x_max: 80}
+  central_own_half: {x_max: 60, central_only: true}
+
+build_up_exit:
+  long_pass_length: 30       # a pass of 30+ yards out of the back counts as "long to the forward"
+
+counterpress:
+  seconds: 5                 # won the ball back within this long after losing it in open play
+
+ppda:
+  zone_x: 48                 # defensive actions in the opponent's 60% of the pitch (our x > 48)
+
+open_play_patterns: [Regular Play, From Counter]
+
 set_piece:
   patterns: [From Corner, From Free Kick]
   max_seconds: 10            # shot must come within 10s of the restart to credit the set piece
