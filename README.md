@@ -12,33 +12,43 @@ pip install -e .
 
 ## Use
 
+The flow is: ask the coach → extract and load → transform to fit their answers.
+
 ```python
 import tactics_pipeline as tp
+from tactics_pipeline import questionnaire
 
-out = tp.run(49, 3)                      # NWSL 2018, open data
-out["team_season"]                       # one row per team
-out["players"]                           # one row per player, totals + per 90
+answers = questionnaire.ask(defaults={
+    "identity": "direct",                      # patient possession | build up then progress | direct | counter-attacking
+    "areas": ["wide", "box", "half_space", "central"],                                  # ranked
+    "finishing": ["attacking_transition", "crosses", "set_pieces", "build_up_combination"],  # ranked
+    "build_up_starters": ["Goalkeeper", "Center Backs"],
+    "min_passes": None, "transition_seconds": None,   # None = use the identity's preset
+})
+cfg = questionnaire.to_config(answers)
 
-# change the tactical model
-out = tp.run(49, 3, overrides={"direct": {"max_seconds": 10}, "wide": {"enabled": False}})
-# or pass a whole config file of your own
-out = tp.run(49, 3, config="my_models.yaml")
+out = tp.run(49, 3, cfg=cfg)                  # NWSL 2018, open data
+questionnaire.scorecard(out["team_season"], "North Carolina Courage", answers)
 ```
+
+`ask()` prompts in Jupyter (Enter keeps the default). When there's no keyboard, it uses the defaults.
 
 ## Layers
 
 | file | job |
 |---|---|
+| `questionnaire.py` | coach questions → thresholds in the config, plus a scorecard of the KPIs the coach prioritised |
 | `ingest.py` | competition/season → matches → events, cached to `data/raw/` as parquet |
-| `clean.py` | x/y columns, default values for missing columns, team aliases, minutes played (handles NCAA re-entry) |
-| `features.py` | event flags (progressive, final-third/box/wide entries, crosses, own-box defending) and possession flags (build-up, direct) |
-| `aggregate.py` | team-match, team-season and player tables; columns follow the models that are switched on |
-| `models.yaml` | the tactical model: zones and thresholds a coach can edit |
+| `clean.py` | x/y columns, default values for missing columns, team names, a real match clock, minutes played (handles NCAA re-entry) |
+| `features.py` | event flags (progressive actions, attacking-third entries by lane, box entries, crosses, own-box defending) and possession flags (build-up, transition, how each shot was created) |
+| `aggregate.py` | team-match, team-season and player tables |
+| `models.yaml` | base zones and thresholds |
 
-## Tactical models
+## Definitions
 
-- **build_up**: possession starts in the defensive third and strings together at least N completed passes. Tracked separately when the first pass comes from the GK or a centre-back.
-- **wide**: entries into the opponent's wide channels in the final third, crosses, box entries from wide, and defensive actions in the team's own box.
-- **direct**: possession starts in the team's own half and reaches the final third within S seconds using at most P passes.
+- **Lanes:** wide (y < 18 or > 62), half-space (18–30 or 50–62), central (30–50), on the 120 × 80 StatsBomb pitch.
+- **Build-up:** starts in the defensive third with at least N completed passes. N is set by the coach's identity or answer.
+- **Transition / direct:** starts in the team's own half and reaches the final third within S seconds using at most P passes.
+- **Shot origins** (tags can overlap): build-up combination, attacking transition (direct or StatsBomb "From Counter"), cross-assisted, set piece (a corner or free kick that leads to a shot within 10 s).
 
-See `notebooks/nwsl_2018_demo.ipynb` for a full season run.
+See `notebooks/nwsl_2018_demo.ipynb` for the full process on a season of open data.

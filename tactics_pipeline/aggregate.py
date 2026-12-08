@@ -1,30 +1,24 @@
 # Aggregation layer: coach-facing team and player tables.
-# Columns appear only for the models switched on in the config, so the output
-# shape follows the coach's tactical model rather than a fixed report.
 import pandas as pd
 
-EVENT_FLAGS = ["progressive_pass", "progressive_carry", "final_third_entry", "box_entry",
-               "wide_entry", "cross", "cross_complete", "wide_box_entry", "own_box_def_action"]
+EVENT_FLAGS = ["progressive_pass", "progressive_carry", "final_third_entry",
+               "entry_wide", "entry_half_space", "entry_central", "box_entry", "wide_box_entry",
+               "cross", "cross_complete", "own_box_def_action"]
+POSS_FLAGS = ["possessions", "shots", "xg", "build_up", "build_up_from_back", "build_up_final_third",
+              "direct", "direct_shot", "shot_build_up", "shot_transition", "shot_cross", "shot_set_piece",
+              "xg_build_up", "xg_transition", "xg_cross", "xg_set_piece"]
 
 
 def team_tables(df, poss):
     poss = poss.copy()
     poss["possessions"] = 1
-    poss_cols = ["possessions", "shot", "xg"]
+    poss["build_up_final_third"] = poss["build_up"] & poss["reached_final_third"]
+    poss["direct_shot"] = poss["direct"] & (poss["shots"] > 0)
+    for origin in ["build_up", "transition", "cross", "set_piece"]:
+        poss[f"xg_{origin}"] = poss["xg"].where(poss[f"shot_{origin}"], 0)
 
-    if "build_up" in poss:
-        poss["build_up_final_third"] = poss["build_up"] & poss["reached_final_third"]
-        poss["build_up_shot"] = poss["build_up"] & poss["shot"]
-        poss_cols += ["build_up", "build_up_from_back", "build_up_final_third", "build_up_shot"]
-
-    if "direct" in poss:
-        poss["direct_shot"] = poss["direct"] & poss["shot"]
-        poss["direct_xg"] = poss["xg"].where(poss["direct"], 0)
-        poss_cols += ["direct", "direct_shot", "direct_xg"]
-
-    flags = [f for f in EVENT_FLAGS if f in df]
-    poss_counts = poss.groupby(["match_id", "team"])[poss_cols].sum()
-    event_counts = df.groupby(["match_id", "team"])[flags].sum()
+    poss_counts = poss.groupby(["match_id", "team"])[POSS_FLAGS].sum()
+    event_counts = df.groupby(["match_id", "team"])[EVENT_FLAGS].sum()
     team_match = poss_counts.join(event_counts).reset_index()
 
     # Season: totals, per-match averages, then the conversion rates coaches ask about
@@ -34,34 +28,25 @@ def team_tables(df, poss):
     season = season.join(per_match)
     season.insert(0, "matches", matches)
 
-    if "build_up" in season:
-        season["build_up_to_final_third_pct"] = season["build_up_final_third"] / season["build_up"]
-        season["build_up_shot_pct"] = season["build_up_shot"] / season["build_up"]
-        season["build_up_share"] = season["build_up"] / season["possessions"]
-    if "direct" in season:
-        season["direct_shot_pct"] = season["direct_shot"] / season["direct"]
-        season["direct_share"] = season["direct"] / season["possessions"]
-    if "cross" in season:
-        season["cross_completion_pct"] = season["cross_complete"] / season["cross"]
+    season["build_up_share"] = season["build_up"] / season["possessions"]
+    season["build_up_to_final_third_pct"] = season["build_up_final_third"] / season["build_up"]
+    season["direct_share"] = season["direct"] / season["possessions"]
+    season["direct_shot_pct"] = season["direct_shot"] / season["direct"]
+    season["cross_completion_pct"] = season["cross_complete"] / season["cross"]
 
     return team_match, season.reset_index()
 
 
 def player_table(df, poss, minutes, min_minutes=0):
-    flags = [f for f in EVENT_FLAGS if f in df]
     players = minutes.groupby(["team", "player_id"]).agg(
         player=("player", "first"), matches=("match_id", "nunique"), minutes=("minutes", "sum")
     )
-
-    counts = df.groupby(["team", "player_id"])[flags].sum()
-    players = players.join(counts)
+    players = players.join(df.groupby(["team", "player_id"])[EVENT_FLAGS].sum())
 
     # possessions credited to the player who made the first pass of them
     starters = poss.rename(columns={"starter_player_id": "player_id"})
-    if "build_up" in poss:
-        players["build_ups_started"] = starters[starters["build_up"]].groupby(["team", "player_id"]).size()
-    if "direct" in poss:
-        players["direct_attacks_started"] = starters[starters["direct"]].groupby(["team", "player_id"]).size()
+    players["build_ups_started"] = starters[starters["build_up"]].groupby(["team", "player_id"]).size()
+    players["direct_attacks_started"] = starters[starters["direct"]].groupby(["team", "player_id"]).size()
 
     players = players.fillna(0)
     players = players[players["minutes"] >= min_minutes]

@@ -8,17 +8,12 @@ from tactics_pipeline import aggregate, clean, features, ingest
 DEFAULT_CONFIG = Path(__file__).parent / "models.yaml"
 
 
-def load_config(path=None, overrides=None):
-    cfg = yaml.safe_load(open(path or DEFAULT_CONFIG))
-    # shallow per-model overrides, e.g. {"direct": {"max_seconds": 10}} or {"wide": {"enabled": False}}
-    for model, settings in (overrides or {}).items():
-        cfg["models"][model].update(settings)
-    return cfg
+def load_config(path=None):
+    return yaml.safe_load(open(path or DEFAULT_CONFIG))
 
 
-def run(competition_id, season_id, config=None, overrides=None, match_ids=None, min_minutes=0):
-    cfg = load_config(config, overrides)
-
+def run(competition_id, season_id, cfg=None, match_ids=None, min_minutes=0):
+    cfg = cfg or load_config()
     matches, raw = ingest.load_events(competition_id, season_id, match_ids=match_ids)
     events = clean.clean_events(raw, cfg)
     minutes = clean.minutes_played(raw, cfg)
