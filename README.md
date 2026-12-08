@@ -14,30 +14,46 @@ pip install -e .
 
 The flow is: ask the coach → extract and load → transform to fit their answers.
 
-```python
-import tactics_pipeline as tp
-from tactics_pipeline import questionnaire
+**1. Ask the coach**, in a terminal:
 
-answers = questionnaire.ask(defaults={
-    "identity": "direct",                      # patient possession | build up then progress | direct | counter-attacking
-    "areas": ["wide", "box", "half_space", "central"],                                  # ranked
-    "finishing": ["attacking_transition", "crosses", "set_pieces", "build_up_combination"],  # ranked
-    "build_up_starters": ["Goalkeeper", "Center Backs"],
-    "min_passes": None, "transition_seconds": None,   # None = use the identity's preset
-})
-cfg = questionnaire.to_config(answers)
-
-out = tp.run(49, 3, cfg=cfg)                  # NWSL 2018, open data
-questionnaire.scorecard(out["team_season"], "North Carolina Courage", answers)
+```bash
+tactics-questionnaire game_model.yaml
 ```
 
-`ask()` prompts in Jupyter (Enter keeps the default). When there's no keyboard, it uses the defaults.
+Or in Python/Jupyter:
+
+```python
+from tactics_pipeline import questionnaire
+answers = questionnaire.ask()                    # Enter keeps each default
+questionnaire.save(answers, "game_model.yaml")
+```
+
+Every question shows numbered options and what to type (`2`, or `3,1,2,4` for a ranking). Bad input is asked again. The saved file is plain YAML that you can edit by hand:
+
+```yaml
+identity: direct
+areas: [half_space, box, wide, central]           # ranked, most important first
+finishing: [attacking_transition, build_up_combination, crosses, set_pieces]
+build_up_starters: [Goalkeeper, Center Backs]
+min_passes: 6
+transition_seconds: 20
+```
+
+**2–3. Extract, load, transform**, and score the team against its own game model:
+
+```python
+import tactics_pipeline as tp
+
+answers = questionnaire.load("game_model.yaml")
+out = tp.run(49, 3, cfg=questionnaire.to_config(answers))   # NWSL 2018, open data
+questionnaire.scorecard(out["team_season"], "North Carolina Courage", answers)
+```
 
 ## Layers
 
 | file | job |
 |---|---|
-| `questionnaire.py` | coach questions → thresholds in the config, plus a scorecard of the KPIs the coach prioritised |
+| `questionnaire.py` | coach questions (CLI or notebook) → `game_model.yaml` → thresholds in the config, plus a scorecard of the KPIs the coach prioritised |
 | `ingest.py` | competition/season → matches → events, cached to `data/raw/` as parquet |
 | `clean.py` | x/y columns, default values for missing columns, team names, a real match clock, minutes played (handles NCAA re-entry) |
 | `features.py` | event flags (progressive actions, attacking-third entries by lane, box entries, crosses, own-box defending) and possession flags (build-up, transition, how each shot was created) |

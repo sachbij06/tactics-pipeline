@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["statsbombpy", "pandas>=2.0", "pyyaml", "pyarrow"]
 
+[project.scripts]
+tactics-questionnaire = "tactics_pipeline.questionnaire:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

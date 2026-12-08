@@ -1,0 +1,17 @@
+# Coach game model, written by tactics_pipeline.questionnaire. Edit by hand or re-run the questionnaire.
+identity: direct
+areas:
+- wide
+- box
+- half_space
+- central
+finishing:
+- attacking_transition
+- crosses
+- set_pieces
+- build_up_combination
+build_up_starters:
+- Goalkeeper
+- Center Backs
+min_passes: 4
+transition_seconds: 20
