@@ -5,3 +5,4 @@ notebooks/private/
 .env
 .ipynb_checkpoints/
 *.egg-info/
+writeup/

@@ -335,15 +335,47 @@ def scorecard(team_season, team, answers):
     for section, kpi, target, lower_is_better in dict.fromkeys(rows):  # drop repeats, keep order
         team_value = table.loc[team, kpi]
         rank = table[kpi].rank(ascending=lower_is_better, method="min").loc[team]  # ties share the better rank
+        # no number from the coach: the bar is beating the league average
+        target_from = "coach"
         if target is None:
-            hit = "-"
-        elif lower_is_better:
+            target, target_from = table[kpi].mean(), "league avg"
+        if lower_is_better:
             hit = "yes" if team_value <= target else "no"
         else:
             hit = "yes" if team_value >= target else "no"
         out.append({"section": section, "measure": KPI_LABELS.get(kpi, kpi), "team": team_value, "target": target,
-                    "hit_target": hit, "league_avg": table[kpi].mean(), "rank": int(rank), "of": len(table)})
+                    "target_from": target_from, "hit_target": hit, "league_avg": table[kpi].mean(),
+                    "rank": int(rank), "of": len(table)})
     return pd.DataFrame(out).round(3)
+
+
+# Player-level version of each answer: per-90 columns from aggregate.player_table
+PLAYER_IDENTITY = {
+    "patient possession": ["build_ups_started_p90", "progressive_pass_p90"],
+    "build up then progress": ["build_ups_started_p90", "progressive_pass_p90"],
+    "direct": ["direct_attacks_started_p90", "progressive_pass_p90"],
+    "counter-attacking": ["direct_attacks_started_p90", "progressive_carry_p90"],
+}
+PLAYER_AREAS = {"wide": "entry_wide_p90", "half_space": "entry_half_space_p90", "central": "entry_central_p90", "box": "box_entry_p90"}
+PLAYER_FINISHING = {"build_up_combination": ["build_ups_started_p90"], "attacking_transition": ["direct_attacks_started_p90"],
+                    "crosses": ["cross_complete_p90"], "set_pieces": []}  # set-piece takers aren't tracked per player
+PLAYER_OUT_OF_POSSESSION = {"high press": ["def_action_high_p90", "counterpress_regain_p90"],
+                            "mid block": ["counterpress_regain_p90"], "low block": ["own_box_def_action_p90"]}
+
+
+def player_scores(players, team, answers):
+    cols = PLAYER_IDENTITY[answers["identity"]] + [PLAYER_AREAS[a] for a in answers["areas"]]
+    cols += [c for f in answers["finishing"] for c in PLAYER_FINISHING[f]]
+    cols += PLAYER_OUT_OF_POSSESSION[answers["out_of_possession"]]
+    cols = list(dict.fromkeys(cols))
+
+    # percentile against every qualifying player in the league, then the average across the model's metrics
+    pct = players[cols].rank(pct=True) * 100
+    pct.columns = [c.removesuffix("_p90") + "_pct" for c in cols]
+    scored = players[["team", "player", "minutes"]].join(pct)
+    scored["game_model_pct"] = pct.mean(axis=1)
+    mine = scored[scored["team"] == team].drop(columns="team")
+    return mine.sort_values("game_model_pct", ascending=False).round(0).reset_index(drop=True)
 
 
 def main():
