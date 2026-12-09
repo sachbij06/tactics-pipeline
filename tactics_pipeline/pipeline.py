@@ -1,4 +1,4 @@
-# One call from competition/season to coach tables: ingest -> clean -> model -> aggregate.
+# Simple call from the comp/season to the coaches tables so we can go ingest -> clean -> model -> aggregate easily.
 from pathlib import Path
 
 import yaml

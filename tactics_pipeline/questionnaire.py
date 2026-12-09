@@ -1,12 +1,8 @@
-# Coach questionnaire: a coach describes their game model in plain English, and the answers become
-# (1) the thresholds the pipeline uses and (2) a scorecard of their KPIs, each with a target.
-#
-#   CLI:      tactics-questionnaire game_model.yaml      (or: python -m tactics_pipeline.questionnaire)
-#   Python:   answers = questionnaire.ask()  ->  questionnaire.save(answers, "game_model.yaml")
-#             answers = questionnaire.load("game_model.yaml")
-#
-# Questions branch: a question with a "when" rule is only asked if the earlier answers make it relevant
-# (build-up questions for build-up teams, counterpress questions for pressing teams, and so on).
+# Coach questionnaire. The coach answers questions about their game model, and the answers become
+# the thresholds the pipeline uses and a scorecard of their KPIs with targets.
+# CLI: tactics-questionnaire game_model.yaml
+# Python: answers = questionnaire.ask(), then questionnaire.save(answers, "game_model.yaml")
+# Questions branch off earlier answers. Build-up teams get build-up questions, pressing teams get counterpress questions, etc.
 import copy
 import sys
 
@@ -19,9 +15,9 @@ from tactics_pipeline.pipeline import DEFAULT_CONFIG
 BUILD_UP_STYLES = ["patient possession", "build up then progress"]
 TRANSITION_STYLES = ["direct", "counter-attacking"]
 
-# Each option is (stored key, what the coach sees). "when" and "default" may use earlier answers (a).
+# options are (key we store, what the coach sees). "when" and "default" can use earlier answers (a)
 QUESTIONS = [
-    # --- everyone ---
+    # everyone
     {"key": "identity", "name": "Attacking style", "section": "Your style", "kind": "one", "default": "build up then progress",
      "question": "How does your team want to attack?",
      "options": [("patient possession", "Patient possession: keep the ball, long spells of passing"),
@@ -54,7 +50,7 @@ QUESTIONS = [
     {"key": "max_turnover_pct", "name": "Max turnover rate there", "section": "Ball retention", "kind": "number", "unit": "%", "default": 15,
      "question": "In those areas, what is the most you'll accept: % of on-ball actions that lose the ball? (league average is about 17%)"},
 
-    # --- build-up teams ---
+    # build-up teams
     {"key": "build_up_starters", "name": "Build-up starters", "section": "Build-up", "kind": "many", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
      "default": ["Goalkeeper", "Center Backs"],
      "question": "Who starts your build-up?",
@@ -79,7 +75,7 @@ QUESTIONS = [
      "default": lambda a: 80 if a["identity"] == "patient possession" else 75,
      "question": "What pass completion % do you want in your own third? (league average is about 70%)"},
 
-    # --- direct / counter teams ---
+    # direct and counter teams
     {"key": "regain_zone", "name": "Win the ball in", "section": "Transition", "kind": "one", "when": lambda a: a["identity"] in TRANSITION_STYLES,
      "default": "middle",
      "question": "Where do you most want to win the ball to start attacks?",
@@ -94,7 +90,7 @@ QUESTIONS = [
      "default": lambda a: {"patient possession": 2, "build up then progress": 3, "direct": 4, "counter-attacking": 3}[a["identity"]],
      "question": "What's the most passes a counter-attack should take to reach the final third?"},
 
-    # --- out of possession ---
+    # out of possession
     {"key": "counterpress_seconds", "name": "Counterpress window", "section": "Out of possession", "kind": "number", "unit": "seconds",
      "when": lambda a: a["out_of_possession"] == "high press", "default": 5,
      "question": "After losing the ball, how many seconds do you give yourselves to win it back (counterpress)?"},
@@ -117,7 +113,7 @@ HOW_TO_ANSWER = {
     "number": "Type a whole number",
 }
 
-# Scorecard KPIs behind the categorical answers (all "higher is better", no target)
+# KPIs for the answers that are picks, not numbers. Higher is better and the target is the league avg
 IDENTITY_KPIS = {
     "patient possession": ["build_up_share", "build_up_to_final_third_pct", "build_up_pm"],
     "build up then progress": ["build_up_pm", "build_up_to_final_third_pct", "progressive_pass_pm"],
@@ -189,7 +185,7 @@ def show(q, value):
 
 
 def parse(q, reply):
-    # Returns (answer, None) when valid, or (None, reason) so the caller can ask again
+    # gives back (answer, None) if it's valid, or (None, reason) so we ask again
     if q["kind"] == "number":
         top = 100 if q.get("unit") == "%" else 999
         if reply.isdigit() and 0 < int(reply) <= top:
@@ -207,13 +203,13 @@ def parse(q, reply):
     if q["kind"] == "one":
         return (picked[0], None) if len(picked) == 1 else (None, "pick just one number")
     if q["kind"] == "rank":
-        return picked + [k for k in keys if k not in picked], None  # unranked options go to the end
+        return picked + [k for k in keys if k not in picked], None  # anything not ranked goes to the end
     return picked, None  # many
 
 
 def ask(defaults=None):
-    # Walks the questions top to bottom, skipping branches that don't apply. Enter keeps the default.
-    # Without a keyboard (a headless notebook run) every remaining question takes its default.
+    # goes through the questions in order and skips branches that don't apply. Enter keeps the default.
+    # if there's no keyboard (notebook run headless) the rest of the questions take their defaults
     defaults = defaults or {}
     answers = {}
     interactive = True
@@ -250,7 +246,7 @@ def ask(defaults=None):
                     answers[key] = value
                     break
                 print(f"   Sorry, {problem}.")
-        except (EOFError, NotImplementedError):  # headless kernel raises StdinNotImplementedError
+        except (EOFError, NotImplementedError):  # headless notebook raises StdinNotImplementedError
             print("   No keyboard input available, so the defaults are used from here on.")
             interactive = False
         print("   ->", show(q, answers[key]))
@@ -287,7 +283,7 @@ def load(path):
 
 
 def value(answers, key):
-    # The coach's answer, or the default that question would have suggested given their other answers
+    # the coaches answer, or the default based on their other answers if the question got skipped
     if key in answers:
         return answers[key]
     q = next(q for q in QUESTIONS if q["key"] == key)
@@ -305,7 +301,7 @@ def to_config(answers, base=None):
 
 
 def scorecard(team_season, team, answers):
-    # Rows: (section, kpi, target, lower_is_better), in the order the coach gave their priorities
+    # rows are (section, kpi, target, lower_is_better) in the order the coach ranked them
     rows = [("Style", k, None, False) for k in IDENTITY_KPIS[answers["identity"]]]
     rows += [("Attacking areas", AREA_KPIS[a], None, False) for a in answers["areas"]]
     rows += [("Creating shots", k, None, False) for f in answers["finishing"] for k in FINISHING_KPIS[f]]
@@ -332,10 +328,10 @@ def scorecard(team_season, team, answers):
 
     table = team_season.set_index("team")
     out = []
-    for section, kpi, target, lower_is_better in dict.fromkeys(rows):  # drop repeats, keep order
+    for section, kpi, target, lower_is_better in dict.fromkeys(rows):  # drop repeats
         team_value = table.loc[team, kpi]
-        rank = table[kpi].rank(ascending=lower_is_better, method="min").loc[team]  # ties share the better rank
-        # no number from the coach: the bar is beating the league average
+        rank = table[kpi].rank(ascending=lower_is_better, method="min").loc[team]  # ties get the better rank
+        # if the coach didn't give a number the target is the league avg
         target_from = "coach"
         if target is None:
             target, target_from = table[kpi].mean(), "league avg"
@@ -349,7 +345,7 @@ def scorecard(team_season, team, answers):
     return pd.DataFrame(out).round(3)
 
 
-# Player-level version of each answer: per-90 columns from aggregate.player_table
+# player version of each answer, using the per 90 columns from aggregate.player_table
 PLAYER_IDENTITY = {
     "patient possession": ["build_ups_started_p90", "progressive_pass_p90"],
     "build up then progress": ["build_ups_started_p90", "progressive_pass_p90"],
@@ -358,7 +354,7 @@ PLAYER_IDENTITY = {
 }
 PLAYER_AREAS = {"wide": "entry_wide_p90", "half_space": "entry_half_space_p90", "central": "entry_central_p90", "box": "box_entry_p90"}
 PLAYER_FINISHING = {"build_up_combination": ["build_ups_started_p90"], "attacking_transition": ["direct_attacks_started_p90"],
-                    "crosses": ["cross_complete_p90"], "set_pieces": []}  # set-piece takers aren't tracked per player
+                    "crosses": ["cross_complete_p90"], "set_pieces": []}  # we don't track set piece takers per player
 PLAYER_OUT_OF_POSSESSION = {"high press": ["def_action_high_p90", "counterpress_regain_p90"],
                             "mid block": ["counterpress_regain_p90"], "low block": ["own_box_def_action_p90"]}
 
@@ -369,7 +365,7 @@ def player_scores(players, team, answers):
     cols += PLAYER_OUT_OF_POSSESSION[answers["out_of_possession"]]
     cols = list(dict.fromkeys(cols))
 
-    # percentile against every qualifying player in the league, then the average across the model's metrics
+    # percentile vs every player in the league over the minutes cutoff, then avg across the game model metrics
     pct = players[cols].rank(pct=True) * 100
     pct.columns = [c.removesuffix("_p90") + "_pct" for c in cols]
     scored = players[["team", "player", "minutes"]].join(pct)

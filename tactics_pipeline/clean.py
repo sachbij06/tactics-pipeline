@@ -1,7 +1,4 @@
-# Cleaning layer: one tidy, typed events table plus a minutes-played table.
-# Feeds differ between competitions (missing columns, list-valued locations,
-# alias team names, NCAA re-entry substitutions), so everything is normalised here
-# and later layers can assume a fixed schema.
+# Clean the entire event table along with a minutes-played table
 import json
 
 import pandas as pd
@@ -30,9 +27,8 @@ def clean_team(names, cfg):
 
 
 def match_clock(ev):
-    # StatsBomb's minute restarts at 45 in the 2nd half, but 1st-half stoppage also runs past 45,
-    # so minute*60+second is not monotonic (a 47' 1st-half sub sorts after a 45' 2nd-half one).
-    # Real clock = seconds into the period + actual length of every earlier period.
+    # StatsBomb's minute restarts at 45 in the 2nd half and 1st-half stoppage also runs past 45
+    # We need to create our own real clock. Seconds on top of the period + the actual length of the 1st half, and in overtime it includes length of 2nd half.
     t = ev[["match_id", "period"]].copy()
     t["raw"] = ev["minute"] * 60 + ev["second"]
 
@@ -40,7 +36,7 @@ def match_clock(ev):
     periods["length"] = periods["end"] - periods["start"]
     periods["offset"] = periods.groupby("match_id")["length"].cumsum() - periods["length"]
 
-    t = t.merge(periods, on=["match_id", "period"], how="left")  # left merge keeps row order
+    t = t.merge(periods, on=["match_id", "period"], how="left")
     return (t["raw"] - t["start"] + t["offset"]).to_numpy()
 
 
@@ -55,7 +51,8 @@ def clean_events(events, cfg):
     df["player"] = df["player"].str.strip()
 
     df[["x", "y"]] = split_xy(df["location"])
-    # pass and carry never share a row, so one end-location column serves both
+
+    # pass and carry are always separate rows so we need 1 end location for both
     end = df["pass_end_location"].where(df["type"] == "Pass", df["carry_end_location"])
     df[["end_x", "end_y"]] = split_xy(end)
 
@@ -64,7 +61,8 @@ def clean_events(events, cfg):
     for col in ["pass_cross", "pass_switch", "pass_through_ball", "under_pressure"]:
         df[col] = df[col].fillna(False).astype(bool)
     df["shot_statsbomb_xg"] = df["shot_statsbomb_xg"].astype(float).fillna(0.0)
-    # a pass with no outcome recorded is a completed pass in StatsBomb's spec
+
+    # a pass with no outcome recorded is a completed pass in StatsBomb
     df["pass_complete"] = (df["type"] == "Pass") & df["pass_outcome"].isna()
 
     df = df.sort_values(["match_id", "index"]).reset_index(drop=True)
@@ -77,9 +75,9 @@ def clean_events(events, cfg):
 
 
 def minutes_played(events, cfg):
-    # Build on/off stints per player. NCAA allows re-entry, so a player can have several stints;
-    # pairing the sorted on/off markers handles that where a single start/end per player would not.
-    ev = events[events["period"] <= 4].copy()  # period 5 = penalty shootout, not playing time
+    # NCAA substitution rules are different so we need to create our own minutes table
+    # StatsBomb has not been able to plug this into their own model so they gave us this code to do it ourselves.
+    ev = events[events["period"] <= 4].copy()  # period 5 is PENS so we have to get first 4
     for col in ["foul_committed_card", "bad_behaviour_card", "substitution_replacement_id", "substitution_replacement"]:
         if col not in ev:
             ev[col] = None
@@ -109,7 +107,7 @@ def minutes_played(events, cfg):
             elif m.kind == "off" and on_at is not None:
                 seconds += m.elapsed - on_at
                 on_at = None
-        if on_at is not None:  # still on at full time
+        if on_at is not None:
             seconds += match_end[match_id] - on_at
         rows.append((match_id, g["team"].iloc[0], player_id, g["player"].iloc[0], seconds / 60))
 

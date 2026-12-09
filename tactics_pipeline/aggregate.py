@@ -1,4 +1,4 @@
-# Aggregation layer: coach-facing team and player tables.
+# Agg layer for the final tables
 import pandas as pd
 
 RETENTION_ZONES = ["defensive_third", "middle_third", "central_own_half"]
@@ -31,13 +31,13 @@ def team_tables(df, poss):
     event_counts = df.groupby(["match_id", "team"])[EVENT_FLAGS].sum()
     team_match = poss_counts.join(event_counts).reset_index()
 
-    # the opponent's numbers on the same row: needed for PPDA and shots conceded
+    # we need the opponents numbers for the same stuff
     opp = team_match[["match_id", "team", "pass_own_60", "shots", "shot_in_box"]]
     opp = opp.rename(columns={"team": "opponent", "pass_own_60": "opp_pass_own_60", "shots": "shots_conceded", "shot_in_box": "box_shots_conceded"})
     team_match = team_match.merge(opp, on="match_id")
     team_match = team_match[team_match["team"] != team_match["opponent"]].reset_index(drop=True)
 
-    # Season: totals, per-match averages, then rates
+    # season, per match, and then rates
     season = team_match.drop(columns=["match_id", "opponent"]).groupby("team").sum()
     matches = team_match.groupby("team")["match_id"].nunique()
     per_match = season.div(matches, axis=0).add_suffix("_pm")
@@ -58,7 +58,7 @@ def team_tables(df, poss):
     for route in ["long", "full_backs", "six"]:
         season[f"exit_share_{route}"] = season[f"exit_{route}"] / exits.sum(axis=1)
 
-    # clocks: medians, so one very slow or very fast possession can't swing them
+    # medians here
     build_ups = poss[poss["build_up"]]
     season["secs_out_of_def_third_build_up"] = build_ups.groupby("team")["seconds_to_middle_third"].median()
     regains_deep = poss[poss["open_play_start"] & (poss["start_third"] == "defensive")]
@@ -75,7 +75,7 @@ def player_table(df, poss, minutes, min_minutes=0):
     )
     players = players.join(df.groupby(["team", "player_id"])[EVENT_FLAGS].sum())
 
-    # possessions credited to the player who made the first pass of them
+    # possessions are credited to the first pass player
     starters = poss.rename(columns={"starter_player_id": "player_id"})
     players["build_ups_started"] = starters[starters["build_up"]].groupby(["team", "player_id"]).size()
     players["direct_attacks_started"] = starters[starters["direct"]].groupby(["team", "player_id"]).size()

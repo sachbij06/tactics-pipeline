@@ -1,7 +1,7 @@
-# Modelling layer: turn clean events into tactical flags.
-# Two grains: event-level flags (a pass into the half-space, a turnover in our own third) and
-# possession-level flags (this possession was a build-up, this shot came from a cross,
-# we won the ball back within 5 seconds). Thresholds come from the config.
+# This is the modeling layer, where we change the event data into the tactical features based on the coaches tactics
+# Event level and possession level are the two grains that we will use here.
+# The specific thresholds used inside of the modeling is defined by the coaches answers.
+
 import numpy as np
 import pandas as pd
 
@@ -30,7 +30,7 @@ def add_event_features(df, cfg):
     z, prog = cfg["zones"], cfg["progressive"]
     df = df.copy()
 
-    moved = df["pass_complete"] | (df["type"] == "Carry")  # ball actually got from (x,y) to (end_x,end_y)
+    moved = df["pass_complete"] | (df["type"] == "Carry")  # ball moved from (x, y) to (end_x, end_y)
     start_d = np.hypot(120 - df["x"], 40 - df["y"])
     end_d = np.hypot(120 - df["end_x"], 40 - df["end_y"])
     df["progressive"] = moved & (end_d <= (1 - prog["min_closer_pct"]) * start_d) & (df["end_x"] - df["x"] >= prog["min_x_gain"])
@@ -38,7 +38,7 @@ def add_event_features(df, cfg):
     df["progressive_carry"] = df["progressive"] & (df["type"] == "Carry")
     df["final_third_entry"] = moved & (df["x"] <= z["final_third_x"]) & (df["end_x"] > z["final_third_x"])
 
-    # attacking-third entries by lane: ball arrives in that lane of the final third from somewhere else
+    # A3 entries split by the lane. If the ball gets to that lane in A3 from somehwere else
     start_ft = df["x"] > z["final_third_x"]
     end_ft = df["end_x"] > z["final_third_x"]
     start_lane = lane(df["y"], z)
@@ -57,13 +57,13 @@ def add_event_features(df, cfg):
     df["cross_shot"] = (df["type"] == "Shot") & df["shot_key_pass_id"].isin(cross_ids)
     df["shot_in_box"] = (df["type"] == "Shot") & start_box
 
-    # coordinates are from the acting team's view, so x < 18 is always *their own* box
+
     own_box = (df["x"] < 120 - z["box_x"]) & df["y"].between(z["box_y_min"], z["box_y_max"])
     tackle = (df["type"] == "Duel") & (df["duel_type"] == "Tackle")
     tackle_won = tackle & df["duel_outcome"].isin(["Won", "Success In Play", "Success Out"])
     df["own_box_def_action"] = own_box & (df["type"].isin(DEFENSIVE_TYPES) | tackle_won)
 
-    # ball retention: open-play on-ball actions and the ones that lost the ball, per coach zone
+    # ball retention. with the coach defined zones we mark open-play on ball actions that kept and lost the ball
     open_play_pass = (df["type"] == "Pass") & ~df["pass_type"].isin(RESTART_PASS_TYPES)
     df["ball_action"] = open_play_pass | df["type"].isin(["Carry", "Dribble", "Miscontrol", "Dispossessed"])
     lost_pass = open_play_pass & df["pass_outcome"].isin(["Incomplete", "Out"])
@@ -76,8 +76,7 @@ def add_event_features(df, cfg):
         df[f"actions_{name}"] = df["ball_action"] & in_zone
         df[f"turnovers_{name}"] = df["turnover"] & in_zone
 
-    # counterpress: after a turnover, did the same team win the ball back within N seconds?
-    # Done at event level: feeds differ in whether a brief opponent touch starts a new possession.
+    # counterpress. post-turnover, did we win the ball back within coach defined amount of seconds.
     df["ball_win"] = df["type"].isin(["Ball Recovery", "Interception"]) | tackle_won
     losses = df.loc[df["turnover"], ["match_id", "team", "elapsed"]].rename_axis("row").reset_index().sort_values("elapsed")
     wins = df.loc[df["ball_win"], ["match_id", "team", "elapsed"]].rename(columns={"elapsed": "win_time"}).sort_values("win_time")
@@ -90,8 +89,7 @@ def add_event_features(df, cfg):
     df["pass_own_third"] = open_play_pass & (df["x"] < 40)
     df["pass_own_third_complete"] = df["pass_own_third"] & df["pass_complete"]
 
-    # PPDA pieces: passes a team plays in its own 60% of the pitch, and defensive actions
-    # a team makes in the opponent's 60% (x > 48 in our attacking direction)
+    # PPDA. the # of passes a team plays in its own 60% of the field and the # of defensive actions against
     df["pass_own_60"] = (df["type"] == "Pass") & (df["x"] < 120 - cfg["ppda"]["zone_x"])
     df["def_action_high"] = (df["type"].isin(["Interception", "Foul Committed"]) | tackle) & (df["x"] > cfg["ppda"]["zone_x"])
 
@@ -102,7 +100,6 @@ def build_possessions(df, cfg):
     z, bu, di = cfg["zones"], cfg["build_up"], cfg["direct"]
     keys = ["match_id", "possession"]
 
-    # only the attacking team's actions define the possession
     own = df[(df["team"] == df["possession_team"]) & df["x"].notna()].copy()
     own["is_shot"] = own["type"] == "Shot"
     own["is_goal"] = own["shot_outcome"] == "Goal"
@@ -133,12 +130,12 @@ def build_possessions(df, cfg):
     poss["seconds_to_middle_third"] = poss["reach_middle_third_time"] - poss["start_time"]
     poss["seconds_to_final_third"] = poss["reach_final_third_time"] - poss["start_time"]
 
-    # completed passes up to the moment the ball first got into the final third
+    # completed passes until the ball gets into the A3
     own = own.join(poss["reach_final_third_time"], on=keys)
     own["pass_before_final_third"] = own["pass_complete"] & (own["elapsed"] <= own["reach_final_third_time"])
     poss["passes_to_final_third"] = own.groupby(keys)["pass_before_final_third"].sum()
 
-    # the player who made the first pass "started" the possession
+    # first pass that started the possession player
     first_pass = own[own["type"] == "Pass"].groupby(keys)[["player", "player_id", "position"]].first()
     poss = poss.join(first_pass.add_prefix("starter_"))
 
@@ -151,7 +148,7 @@ def build_possessions(df, cfg):
         & (poss["passes_to_final_third"] <= di["max_passes"])
     )
 
-    # how the ball first left the defensive third: long pass, or who received/carried it out
+    # moving from the D3 up the pitch, what type of pass?
     moved = own["pass_complete"] | (own["type"] == "Carry")
     exits = own[moved & (own["x"] < 40) & (own["end_x"] >= 40)].groupby(keys).first()
     receiver = exits["pass_recipient_id"].where(exits["type"] == "Pass", exits["player_id"])
@@ -168,8 +165,7 @@ def build_possessions(df, cfg):
     )
     poss = poss.join(exits["exit_route"])
 
-    # how each shot-ending possession was created. Tags overlap on purpose:
-    # a build-up that ends in a cross-assisted shot counts as both.
+    # how each shot-ending possession was created
     has_shot = poss["shots"] > 0
     poss["shot_build_up"] = has_shot & poss["build_up"]
     poss["shot_transition"] = has_shot & (poss["direct"] | (poss["play_pattern"] == "From Counter"))

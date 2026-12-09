@@ -1,6 +1,6 @@
-# Ingestion layer: competition/season -> matches -> events, cached to parquet.
-# With SB_USER / SB_PASS in the environment it hits the licensed StatsBomb API;
-# without them statsbombpy falls back to the free open-data repo.
+# Ingestion layer: Comp/season -> matches -> events. This gets cached.
+# Using the SB_USER / SB_PASS in the .env, the creds will hit the StatsBomb API;
+# without them SBpy just falls to the open data
 import json
 import os
 import time
