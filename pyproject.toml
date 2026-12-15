@@ -1,0 +1,17 @@
+[project]
+name = "tactics-pipeline"
+version = "0.1.0"
+description = "StatsBomb event data -> tactical features -> coach-ready team and player tables"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["statsbombpy", "pandas>=2.0", "pyyaml", "pyarrow"]
+
+[project.scripts]
+tactics-questionnaire = "tactics_pipeline.questionnaire:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tactics_pipeline"]

@@ -1,0 +1,236 @@
+# Coach questionnaire. The coach answers questions about their game model, and the answers become
+# the thresholds the pipeline uses. scorecard.py then checks the team against them.
+# CLI: tactics-questionnaire game_model.yaml
+# Python: answers = questionnaire.ask(), then questionnaire.save(answers, "game_model.yaml")
+# Questions branch off earlier answers. Build-up teams get build-up questions, pressing teams get counterpress questions, etc.
+import copy
+import sys
+
+import yaml
+
+from tactics_pipeline.features import POSITION_GROUPS
+from tactics_pipeline.pipeline import DEFAULT_CONFIG
+
+BUILD_UP_STYLES = ["patient possession", "build up then progress"]
+TRANSITION_STYLES = ["direct", "counter-attacking"]
+
+# options are (key we store, what the coach sees). "when" and "default" can use earlier answers (a)
+QUESTIONS = [
+    # everyone
+    {"key": "identity", "name": "Attacking style", "section": "Your style", "kind": "one", "default": "build up then progress",
+     "question": "How does your team want to attack?",
+     "options": [("patient possession", "Patient possession: keep the ball, long spells of passing"),
+                 ("build up then progress", "Build up then progress: play out from the back, then move it forward"),
+                 ("direct", "Direct: get the ball forward quickly, fewer passes"),
+                 ("counter-attacking", "Counter-attacking: win it and break fast")]},
+    {"key": "out_of_possession", "name": "Without the ball", "section": "Your style", "kind": "one", "default": "mid block",
+     "question": "Without the ball, where do you defend?",
+     "options": [("high press", "High press: win it back high up the pitch"),
+                 ("mid block", "Mid block: hold shape around halfway, press triggers in midfield"),
+                 ("low block", "Low block: sit deep and protect the box")]},
+    {"key": "areas", "name": "Attacking areas", "section": "Attacking", "kind": "rank", "default": ["half_space", "wide", "box", "central"],
+     "question": "Where in the attacking third do you most want to get the ball?",
+     "options": [("wide", "Wide channels (touchline areas)"),
+                 ("half_space", "Half-spaces (between the wide channel and the middle)"),
+                 ("central", "Central channel (straight down the middle)"),
+                 ("box", "Into the penalty box")]},
+    {"key": "finishing", "name": "Creating shots", "section": "Attacking", "kind": "rank",
+     "default": ["build_up_combination", "attacking_transition", "crosses", "set_pieces"],
+     "question": "How do you most want to create shots?",
+     "options": [("build_up_combination", "Combination play out of a build-up"),
+                 ("attacking_transition", "Attacking transitions / counters"),
+                 ("crosses", "Crosses from wide"),
+                 ("set_pieces", "Set pieces (corners and free kicks)")]},
+    {"key": "no_loss_zones", "name": "Don't lose it in", "section": "Ball retention", "kind": "many", "default": ["defensive_third"],
+     "question": "Where must your team NOT lose the ball?",
+     "options": [("defensive_third", "Our defensive third"),
+                 ("middle_third", "The middle third"),
+                 ("central_own_half", "Central areas of our own half")]},
+    {"key": "max_turnover_pct", "name": "Max turnover rate there", "section": "Ball retention", "kind": "number", "unit": "%", "default": 15,
+     "question": "In those areas, what is the most you'll accept: % of on-ball actions that lose the ball? (league average is about 17%)"},
+
+    # build-up teams
+    {"key": "build_up_starters", "name": "Build-up starters", "section": "Build-up", "kind": "many", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
+     "default": ["Goalkeeper", "Center Backs"],
+     "question": "Who starts your build-up?",
+     "options": [("Goalkeeper", "Goalkeeper"), ("Center Backs", "Centre-backs"),
+                 ("Full Backs", "Full-backs"), ("Defensive Midfield", "Defensive midfielder (the 6)")]},
+    {"key": "min_passes", "name": "Build-up needs", "section": "Build-up", "kind": "number", "unit": "passes", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
+     "default": lambda a: {"patient possession": 8, "build up then progress": 5, "direct": 4, "counter-attacking": 4}[a["identity"]],
+     "question": "How many completed passes make a possession count as a build-up?"},
+    {"key": "exit_route", "name": "Exit route", "section": "Build-up", "kind": "one", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
+     "default": "six",
+     "question": "How do you want to get the ball out of your defensive third?",
+     "options": [("six", "Through the 6 (defensive midfielder)"),
+                 ("full_backs", "Via the full-backs"),
+                 ("long", "Long to the forwards (30+ yard pass)")]},
+    {"key": "exit_route_target_pct", "name": "Build-ups using that route", "section": "Build-up", "kind": "number", "unit": "%", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
+     "default": 25,
+     "question": "What % of your build-ups should leave the defensive third that way? (league range is roughly 5-35%)"},
+    {"key": "secs_out_of_def_third", "name": "Out of def third within", "section": "Build-up", "kind": "number", "unit": "seconds", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
+     "default": lambda a: 10 if a["identity"] == "patient possession" else 7,
+     "question": "In a build-up, how many seconds should it take to get from your defensive third into the middle third?"},
+    {"key": "own_third_completion_target", "name": "Own-third completion", "section": "Build-up", "kind": "number", "unit": "%", "when": lambda a: a["identity"] in BUILD_UP_STYLES,
+     "default": lambda a: 80 if a["identity"] == "patient possession" else 75,
+     "question": "What pass completion % do you want in your own third? (league average is about 70%)"},
+
+    # direct and counter teams
+    {"key": "regain_zone", "name": "Win the ball in", "section": "Transition", "kind": "one", "when": lambda a: a["identity"] in TRANSITION_STYLES,
+     "default": "middle",
+     "question": "Where do you most want to win the ball to start attacks?",
+     "options": [("defensive", "Our defensive third"), ("middle", "The middle third"), ("final", "Their defensive third")]},
+    {"key": "secs_regain_to_middle", "name": "Regain to middle third within", "section": "Transition", "kind": "number", "unit": "seconds", "when": lambda a: a["identity"] in TRANSITION_STYLES,
+     "default": 3,
+     "question": "After winning the ball in your defensive third, how many seconds to reach the middle third?"},
+    {"key": "transition_seconds", "name": "Regain to final third within", "section": "Transition", "kind": "number", "unit": "seconds", "when": lambda a: a["identity"] in TRANSITION_STYLES,
+     "default": lambda a: {"patient possession": 8, "build up then progress": 12, "direct": 15, "counter-attacking": 10}[a["identity"]],
+     "question": "After winning the ball in your own half, how many seconds to reach the final third?"},
+    {"key": "counter_max_passes", "name": "Counter max passes", "section": "Transition", "kind": "number", "unit": "passes", "when": lambda a: a["identity"] in TRANSITION_STYLES,
+     "default": lambda a: {"patient possession": 2, "build up then progress": 3, "direct": 4, "counter-attacking": 3}[a["identity"]],
+     "question": "What's the most passes a counter-attack should take to reach the final third?"},
+
+    # out of possession
+    {"key": "counterpress_seconds", "name": "Counterpress window", "section": "Out of possession", "kind": "number", "unit": "seconds",
+     "when": lambda a: a["out_of_possession"] == "high press", "default": 5,
+     "question": "After losing the ball, how many seconds do you give yourselves to win it back (counterpress)?"},
+    {"key": "counterpress_target_pct", "name": "Counterpress regain target", "section": "Out of possession", "kind": "number", "unit": "%",
+     "when": lambda a: a["out_of_possession"] == "high press", "default": 18,
+     "question": "What % of lost balls should you win back within that time? (league average is about 15%)"},
+    {"key": "ppda_target", "name": "PPDA target", "section": "Out of possession", "kind": "number", "unit": "passes",
+     "when": lambda a: a["out_of_possession"] in ["high press", "mid block"],
+     "default": lambda a: 12 if a["out_of_possession"] == "high press" else 16,
+     "question": "PPDA target: how many passes should opponents get in their own 60% of the pitch per defensive action of yours? Lower = more aggressive (league average is about 15-17)"},
+    {"key": "box_shots_conceded_target", "name": "Max box shots conceded", "section": "Out of possession", "kind": "number", "unit": "per match",
+     "when": lambda a: a["out_of_possession"] == "low block", "default": 7,
+     "question": "Most shots from inside your box you'll accept per match? (league average is about 8-10)"},
+]
+
+HOW_TO_ANSWER = {
+    "one": "Type one number, e.g. 2",
+    "rank": "Type the numbers in order, most important first, e.g. 3,1,2,4 (you can give just your top few)",
+    "many": "Type every number that applies, e.g. 1,2",
+    "number": "Type a whole number",
+}
+
+def default_for(q, answers):
+    return q["default"](answers) if callable(q["default"]) else copy.deepcopy(q["default"])
+
+
+def label(q, key):
+    return dict(q["options"])[key] if "options" in q else f"{key} {q.get('unit', '')}".strip()
+
+
+def show(q, value):
+    if q["kind"] == "rank":
+        return " > ".join(label(q, k) for k in value)
+    if q["kind"] == "many":
+        return ", ".join(label(q, k) for k in value)
+    return label(q, value)
+
+
+def parse(q, reply):
+    # gives back (answer, None) if it's valid, or (None, reason) so we ask again
+    if q["kind"] == "number":
+        top = 100 if q.get("unit") == "%" else 999
+        if reply.isdigit() and 0 < int(reply) <= top:
+            return int(reply), None
+        return None, f"please type a whole number between 1 and {top}"
+
+    keys = [k for k, _ in q["options"]]
+    parts = [p.strip() for p in reply.replace(" ", ",").split(",") if p.strip()]
+    if not all(p.isdigit() and 1 <= int(p) <= len(keys) for p in parts):
+        return None, f"please use numbers between 1 and {len(keys)}"
+    picked = [keys[int(p) - 1] for p in parts]
+    if len(set(picked)) < len(picked):
+        return None, "each number only once, please"
+
+    if q["kind"] == "one":
+        return (picked[0], None) if len(picked) == 1 else (None, "pick just one number")
+    if q["kind"] == "rank":
+        return picked + [k for k in keys if k not in picked], None  # anything not ranked goes to the end
+    return picked, None  # many
+
+
+def ask(defaults=None):
+    # goes through the questions in order and skips branches that don't apply. Enter keeps the default.
+    # if there's no keyboard (notebook run headless) the rest of the questions take their defaults
+    defaults = defaults or {}
+    answers = {}
+    interactive = True
+    section = None
+    asked = 0
+    print("Game model questionnaire. Press Enter on any question to keep the default.")
+
+    for q in QUESTIONS:
+        if "when" in q and not q["when"](answers):
+            continue
+        key = q["key"]
+        default = defaults.get(key, default_for(q, answers))
+        if not interactive:
+            answers[key] = default
+            continue
+
+        asked += 1
+        if q["section"] != section:
+            section = q["section"]
+            print(f"\n=== {section} ===")
+        print(f"\nQ{asked}. {q['question']}")
+        for i, (_, text) in enumerate(q.get("options", []), 1):
+            print(f"   {i}. {text}")
+        print(f"   ({HOW_TO_ANSWER[q['kind']]}. Default: {show(q, default)})")
+
+        answers[key] = default
+        try:
+            while True:
+                reply = input("   > ").strip()
+                if not reply:
+                    break
+                value, problem = parse(q, reply)
+                if problem is None:
+                    answers[key] = value
+                    break
+                print(f"   Sorry, {problem}.")
+        except (EOFError, NotImplementedError):  # headless notebook raises StdinNotImplementedError
+            print("   No keyboard input available, so the defaults are used from here on.")
+            interactive = False
+        print("   ->", show(q, answers[key]))
+
+    return answers
+
+
+def save(answers, path):
+    with open(path, "w") as f:
+        f.write("# Coach game model, written by tactics_pipeline.questionnaire. Edit by hand or re-run the questionnaire.\n")
+        yaml.safe_dump(answers, f, sort_keys=False)
+    print(f"Saved to {path}")
+
+
+def load(path):
+    return yaml.safe_load(open(path))
+
+
+def value(answers, key):
+    # the coaches answer, or the default based on their other answers if the question got skipped
+    if key in answers:
+        return answers[key]
+    q = next(q for q in QUESTIONS if q["key"] == key)
+    return default_for(q, answers)
+
+
+def to_config(answers):
+    cfg = yaml.safe_load(open(DEFAULT_CONFIG))
+    cfg["build_up"]["min_passes"] = value(answers, "min_passes")
+    cfg["build_up"]["starter_positions"] = [p for group in value(answers, "build_up_starters") for p in POSITION_GROUPS[group]]
+    cfg["direct"]["max_seconds"] = value(answers, "transition_seconds")
+    cfg["direct"]["max_passes"] = value(answers, "counter_max_passes")
+    cfg["counterpress"]["seconds"] = value(answers, "counterpress_seconds")
+    return cfg
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else "game_model.yaml"
+    save(ask(), path)
+
+
+if __name__ == "__main__":
+    main()
